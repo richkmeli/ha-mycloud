@@ -85,10 +85,13 @@ def test_no_external_wdnas_imports():
         assert "import wdnas_client" not in content, path
 
 
-def test_manifest_declares_min_ha_version():
-    """The manifest declares the minimum supported Home Assistant version."""
+def test_min_ha_version_is_declared_in_hacs_not_manifest():
+    """Hassfest rejects min_ha_version, so the minimum lives in hacs.json."""
     manifest = json.loads((PACKAGE / "manifest.json").read_text())
-    assert manifest["min_ha_version"] == "2026.8.0"
+    assert "min_ha_version" not in manifest
+
+    hacs = json.loads((Path(__file__).parents[1] / "hacs.json").read_text())
+    assert hacs["homeassistant"] == "2026.8.0"
 
 
 def test_root_license_is_gplv3():
