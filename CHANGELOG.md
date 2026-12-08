@@ -38,8 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `scripts/diagnose_power.py` now logs in with the same request as the
   integration and sends the login's `Origin`/`Referer`/`X-Requested-With`
-  headers to the safety-check endpoint. The previous version sent neither
-  the session cookies nor the origin headers, so it could not reproduce the
+  headers to the safety-check endpoint. The previous version sent neither the
+  session cookies nor the origin headers, so it could not reproduce the
   integration's `cgi_Detect_Dangerous` request on current OS5 firmware.
 - The diagnostic prints the HTTP status, the redacted response body and the
   parsed numeric `<res>` code. A non-zero code is reported as a refusal by the
@@ -208,14 +208,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Dedicated `account_locked` error when the NAS temporarily blocks the admin account or the client IP after repeated failed logins. Setup retries with Home Assistant's backoff and the coordinator retries after 30 minutes, instead of asking for the password again.
-- `scripts/diagnose_login.py`, a standalone login diagnostic that performs one login and prints the HTTP status, redirect chain, cookie attributes and response body with secrets redacted. It is not imported by the integration and is not a runtime dependency.
-- Login failures are logged at debug level with the HTTP status, redirect count, content type and a sanitized body, never the password or cookie values. Tests for redirect cookies, malformed `Set-Cookie` headers, account blocks, expanded busy-session messages and redacted login logging.
+- `scripts/diagnose_login.py`, a standalone diagnostic that performs one login and prints the HTTP status, redirect chain, cookie attributes and response body with secrets redacted. It is not imported by the integration and is not a runtime dependency.
+- Login failures are logged at debug level with the HTTP status, redirect count, content type and a sanitized body, never the password or cookie values.
+- Tests for redirect cookies, malformed `Set-Cookie` headers, account blocks, expanded busy-session messages and redacted login logging.
 
 ### Changed
 
 - Busy-session detection now also recognises "already logged in", "already connected", "another session", "maximum sessions", "session limit" and the corresponding Italian phrases.
-- A login that sets `PHPSESSID` on an intermediate redirect response now authenticates correctly. Previously only the final response and the session cookie jar were checked, so a valid login could be reported as invalid credentials.
-- A malformed `Set-Cookie` header is ignored instead of failing the complete login.
+- The `invalid_auth` message now explains that another admin session can produce the same error, instead of implying that the password is always wrong.
 
 ### Fixed
 
@@ -227,7 +227,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Dedicated `admin_session_busy` error when another admin session is active on the NAS. Setup retries with backoff and the coordinator retries after five minutes, instead of asking for the password again.
-- Contract tests against a local fake OS5 NAS covering the single admin session, the path-scoped `PHPSESSID` cookie and the server-side logout.\n- `mypy` type checking in CI.
+- Contract tests against a local fake OS5 NAS covering the single admin session, the path-scoped `PHPSESSID` cookie and the server-side logout.
+- `mypy` type checking in CI.
 
 ### Changed
 
@@ -265,7 +266,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** the integration now supports OS5 firmware only. Entries created for OS2 stop during setup with a clear `os2_not_supported` error. Users still on OS2 must update the NAS or stay on integration 2.0.0.
 - The config and reconfigure flows no longer ask for the software version; new entries are always OS5.
 - Restart and Shutdown are normal entities instead of an options-flow toggle, and the `power_controls` option was removed.
-- The coordinator also reloads the entry when network interfaces are added, removed or replaced, so their entities are created automatically.\n- Optional endpoint failures are isolated per endpoint and no longer affect the core sensors.
+- The coordinator also reloads the entry when network interfaces are added, removed or replaced, so their entities are created automatically.
+- Optional endpoint failures are isolated per endpoint and no longer affect the core sensors.
 - Diagnostics also redact the account lists and the cloud-access and USB payloads, not only the password.
 - The OS5 protocol client is now vendored in `custom_components/mycloud/wdnas.py`, based on `wdnas-client` 0.9.4 under its MIT license. There is no external runtime dependency, and the client is covered by the same per-module coverage gate as the integration.
 - The vendored client now requires the `PHPSESSID` cookie for a successful login, so a 200 response without a session is reported as an authentication failure instead of failing on the first data request.
@@ -273,6 +275,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - OS2 support: the software-version selector and the OS2 code paths.
+- The `power_controls` option.
 - The pinned `wdnas-client` runtime dependency and `requirements.txt`.
 
 ### Fixed
@@ -304,7 +307,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The config entry unique ID is now the NAS serial number instead of the host. Existing entries are migrated automatically during setup, with guards for missing or duplicate serial numbers.
-- Reconfigure validates the NAS serial number and aborts with `wrong_device` when the address points to a different device. The `reconfigure` flow stores the serial number and updates the title and unique ID consistently.
+- Reconfigure validates the NAS serial number and aborts with `wrong_device` when the address points to a different device.
+- The `reconfigure` flow stores the serial number and updates the title and unique ID consistently.
 - Diagnostics tolerate an entry that is not loaded and report the entry title and unique ID.
 
 ### Fixed
@@ -319,7 +323,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Reconfigure** flow: the host, username, password and software version can be changed without deleting the entry. The new connection is validated first; the unique ID, title and entry data are updated, and the entry reloads.
 - **Disk Connected** and **Disk Removable** binary sensors.
-- Automatic reload when disks or volumes are added, removed or replaced, so entities for new hardware are created automatically.\n- A CI job that runs the test suite against the minimum supported Home Assistant version (`2025.8.0`).
+- Automatic reload when disks or volumes are added, removed or replaced, so entities for new hardware are created without a manual integration reload.
+- `configuration_url` on the main device, linking back to the NAS web interface.
+- A CI job that runs the test suite against the minimum supported Home Assistant version (`2025.8.0`).
 - The release workflow now checks that the manifest version matches the release tag.
 
 ### Changed
@@ -337,20 +343,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Optional endpoints now isolate `ParseError`, `AttributeError`, `KeyError`, `ValueError`, authentication and network errors, so malformed or unsupported responses do not make the core sensors unavailable. The firmware version endpoint is optional as well.
-- The coordinator reconnects when the session is missing **or** already closed. The uptime fallback is also used on transport errors, not only on `RequestFailedError`.
+- The coordinator reconnects when the session is missing **or** already closed.
+- The uptime fallback is also used on transport errors, not only on `RequestFailedError`.
 - Disk names no longer produce labels such as “Disk Disk 1”.
+- `SECURITY.md` now tracks security fixes against the latest release instead of a fixed minor series.
 
 ## [1.3.3] - 2026-11-14
 
 ### Added
 
 - **Alert Count** and **Latest Alert** sensors, ported from upstream PR #79 and issue #40. The newest alert is selected by parsing the NAS timestamp independently of the Home Assistant locale; code, level, description and time are exposed as attributes.
-- **Uptime** sensor for OS 5, with the `cgi_get_status` fallback proposed in upstream `wdnas_client#50`. Optional alert and uptime failures no longer make the core sensors unavailable.
+- **Uptime** sensor for OS 5, with the `cgi_get_status` fallback proposed in upstream `wdnas_client#50`.
+- Optional alert and uptime failures no longer make the core sensors unavailable.
 
 ### Changed
 
 - The maintained branch is now `main`; CI, CodeQL, documentation and future releases target `main`.
-- A CI job that runs the test suite against the minimum supported Home Assistant version (`2025.8.0`).
+- The `invalid_auth` message now mentions the WD single-admin-session limitation.
+- Added an upstream issue/PR triage table to the README.
 
 ### Fixed
 
@@ -370,11 +380,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The release workflow now checks that the manifest version matches the release tag.
-
-### Fixed
-
-- CI: the HACS validation `ignore` input now uses the space-separated format required by the action, so the release check is green.
+- HACS validation ignores the license, topics and issues checks: the upstream project has no license, and topics/issues are repository settings. Manifest, HACS metadata, brand and integration checks remain enforced.
 
 ## [1.3.0] - 2026-11-14
 
@@ -394,9 +400,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Re-authentication flow when the NAS invalidates the session or the password changes.
 - Configurable polling interval with a 30–86400 second range.
 - Diagnostics download with the password redacted.
-- Italian translation.\n- Test suite covering config flow, lifecycle, coordinator, entities and static security checks.
+- Italian translation.
+- Test suite covering config flow, lifecycle, coordinator, entities and static security checks.
 - CI, CodeQL, HACS, hassfest and release workflows.
-- Pinned GitHub Actions to commit SHAs and reduced workflow permissions.
+- Bug report issue template.
 
 ### Changed
 
