@@ -53,8 +53,9 @@ _HOSTNAME_RE = re.compile(rf"(?:{_LABEL}\.)*{_LABEL}", re.IGNORECASE)
 def _schema(schema: dict[Any, Any]) -> Any:
     """Return a form schema accepted by every supported HA release.
 
-    Home Assistant 2026.11 annotates form schemas with probatio, while the
-    minimum supported release uses voluptuous. Both accept voluptuous schemas
+    The minimum supported release is Home Assistant 2026.8.0, which uses
+    voluptuous schemas. Newer releases (for example 2026.11) annotate form
+    schemas with probatio instead, but both accept voluptuous schemas
     at runtime.
     """
     return vol.Schema(schema)

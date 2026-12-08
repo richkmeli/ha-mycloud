@@ -42,9 +42,10 @@ _LOGGER = logging.getLogger(__name__)
 def _not_ready(translation_key: str, retry_after: float) -> ConfigEntryNotReady:
     """Return a setup retry with the delay when Home Assistant supports it.
 
-    ``ConfigEntryNotReady.retry_after`` was added after Home Assistant 2026.8.
-    Passing the keyword to the older class raises ``TypeError``, so fall back
-    to the plain exception and let Home Assistant use its own backoff.
+    ``ConfigEntryNotReady.retry_after`` was added after the minimum
+    supported release (Home Assistant 2026.8.0). Passing the keyword to
+    the older class raises ``TypeError``, so fall back to the plain
+    exception and let Home Assistant use its own backoff.
     """
     try:
         return ConfigEntryNotReady(

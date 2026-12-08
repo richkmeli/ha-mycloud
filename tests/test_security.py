@@ -83,3 +83,16 @@ def test_no_external_wdnas_imports():
         content = path.read_text()
         assert "from wdnas_client" not in content, path
         assert "import wdnas_client" not in content, path
+
+
+def test_manifest_declares_min_ha_version():
+    """The manifest declares the minimum supported Home Assistant version."""
+    manifest = json.loads((PACKAGE / "manifest.json").read_text())
+    assert manifest["min_ha_version"] == "2026.8.0"
+
+
+def test_root_license_is_gplv3():
+    """The repository root ships the GNU GPLv3 license text."""
+    license_text = (Path(__file__).parents[1] / "LICENSE").read_text()
+    assert "GNU GENERAL PUBLIC LICENSE" in license_text
+    assert "Version 3" in license_text

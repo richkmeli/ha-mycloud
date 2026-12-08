@@ -488,7 +488,7 @@ If your model is not listed, open an issue using the **New Device Support Reques
 
 ## License
 
-The upstream `J-shw/ha-mycloud` repository does not include a license file. This fork preserves that upstream status and does not add a license for its own code. No license is granted for the rest of this repository; if you need clear redistribution rights, ask the upstream author. The integration is provided as-is, without warranty.
+This repository is licensed under the GNU General Public License v3 (GPLv3); see [LICENSE](LICENSE). This aligns the fork with upstream `J-shw/ha-mycloud`, which is now licensed under GPLv3. The integration is provided as-is, without warranty.
 
 The vendored OS5 client in `custom_components/mycloud/wdnas.py` is different: it is derived from `wdnas-client` and remains under the upstream MIT License. The full license text, copyright notice and provenance are in [THIRD_PARTY_NOTICES.md](custom_components/mycloud/THIRD_PARTY_NOTICES.md), which is included in every HACS release.
 
