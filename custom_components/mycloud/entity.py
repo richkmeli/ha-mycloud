@@ -49,6 +49,9 @@ def build_device_info(coordinator) -> tuple[DeviceInfo, str, str, str | None]:
 
     entry_id = getattr(coordinator.config_entry, "entry_id", DOMAIN)
     reported_serial = str(device.get("serial_number") or "").strip()
+    # The entry_id fallback is unique and stable for each config entry by
+    # Home Assistant construction, so it is kept as-is: changing it would
+    # break the device identity of existing installations without a serial.
     serial_number = reported_serial or entry_id
     device_name = str(device.get("name") or "WD My Cloud").strip() or "WD My Cloud"
     firmware = version.get("firmware")
@@ -76,11 +79,13 @@ def build_device_info(coordinator) -> tuple[DeviceInfo, str, str, str | None]:
     return info, serial_number, device_name, firmware
 
 
-def disk_key(disk: dict[str, Any]) -> str:
+def disk_key(disk: dict[str, Any], index: int | None = None) -> str:
     """Return the stable key used to match a disk across polls."""
     for value in (disk.get("id"), disk.get("sn"), disk.get("name")):
         if value is not None and str(value).strip():
             return str(value).strip()
+    if index is not None:
+        return f"disk-{index + 1}"
     return "disk"
 
 
@@ -94,7 +99,7 @@ def build_disk_info(
     parent_device_id: str | None,
 ) -> tuple[DeviceInfo, str, str]:
     """Build a disk device and return its key and display name."""
-    key = disk_key(disk)
+    key = disk_key(disk, index)
     label = str(disk.get("name") or disk.get("id") or f"Disk {index + 1}").strip()
     if not label:
         label = f"Disk {index + 1}"
@@ -118,11 +123,13 @@ def build_disk_info(
     return info, key, name
 
 
-def volume_key(volume: dict[str, Any]) -> str:
+def volume_key(volume: dict[str, Any], index: int | None = None) -> str:
     """Return the stable key used to match a volume across polls."""
     for value in (volume.get("id"), volume.get("name")):
         if value is not None and str(value).strip():
             return str(value).strip()
+    if index is not None:
+        return f"volume-{index + 1}"
     return "volume"
 
 
@@ -135,7 +142,7 @@ def build_volume_info(
     parent_device_id: str | None,
 ) -> tuple[DeviceInfo, str, str]:
     """Build a volume device and return its key and display name."""
-    key = volume_key(volume)
+    key = volume_key(volume, index)
     label = volume.get("label") or volume.get("name") or f"Volume {index + 1}"
     name = f"{device_name} {label}"
 
@@ -156,8 +163,8 @@ def get_disk(coordinator, key: str) -> dict[str, Any] | None:
     disks = system_info.get("disks") or []
     if not isinstance(disks, list):
         return None
-    for disk in disks:
-        if isinstance(disk, dict) and disk_key(disk) == key:
+    for idx, disk in enumerate(disks):
+        if isinstance(disk, dict) and disk_key(disk, idx) == key:
             return disk
     return None
 
@@ -168,8 +175,8 @@ def get_volume(coordinator, key: str) -> dict[str, Any] | None:
     volumes = system_info.get("volumes") or []
     if not isinstance(volumes, list):
         return None
-    for volume in volumes:
-        if isinstance(volume, dict) and volume_key(volume) == key:
+    for idx, volume in enumerate(volumes):
+        if isinstance(volume, dict) and volume_key(volume, idx) == key:
             return volume
     return None
 
