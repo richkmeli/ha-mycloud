@@ -23,6 +23,7 @@ from custom_components.mycloud.entity import (
     build_disk_info,
     build_volume_info,
     cloud_access_state,
+    disk_key,
     get_disk,
     get_network,
     get_volume,
@@ -32,6 +33,7 @@ from custom_components.mycloud.entity import (
     payload_attributes,
     share_names,
     usb_device_count,
+    volume_key,
 )
 
 PACKAGE = Path(__file__).parents[1] / "custom_components" / "mycloud"
@@ -469,9 +471,9 @@ def test_disk_device_name_falls_back_when_label_is_blank():
         2,
         parent_device_id="nas-device",
     )
-    assert key == "disk"
+    assert key == "disk-3"
     assert name == "NAS Disk 3"
-    assert info["identifiers"] == {(DOMAIN, "NAS-SERIAL:disk:disk")}
+    assert info["identifiers"] == {(DOMAIN, "NAS-SERIAL:disk:disk-3")}
     assert info["via_device_id"] == "nas-device"
     assert "via_device" not in info
 
@@ -503,7 +505,7 @@ def test_volume_device_name_and_fallback():
     _, key, name = build_volume_info(
         "NAS-SERIAL", "NAS", {}, 1, parent_device_id="nas-device"
     )
-    assert key == "volume"
+    assert key == "volume-2"
     assert name == "NAS Volume 2"
 
 
@@ -764,3 +766,53 @@ async def test_memory_sensor_clamps_and_omits_partial_swap_fields(
     }
 
     assert memory.native_value == 60.0
+
+
+def test_anonymous_disks_get_unique_indexed_keys(coordinator):
+    """Two disks without id, serial or name get distinct indexed keys."""
+    first = {"model": "WD Red"}
+    second = {"model": "WD Red"}
+
+    _, first_key, _ = build_disk_info(
+        "NAS-SERIAL", "NAS", None, first, 0, parent_device_id="nas-device"
+    )
+    info, second_key, _ = build_disk_info(
+        "NAS-SERIAL", "NAS", None, second, 1, parent_device_id="nas-device"
+    )
+
+    assert first_key == "disk-1"
+    assert second_key == "disk-2"
+    assert info["identifiers"] == {(DOMAIN, "NAS-SERIAL:disk:disk-2")}
+
+    coordinator.data = {"system_info": {"disks": [first, second]}}
+    assert get_disk(coordinator, "disk-1") is first
+    assert get_disk(coordinator, "disk-2") is second
+
+
+def test_anonymous_volumes_get_unique_indexed_keys(coordinator):
+    """Two volumes without id or name get distinct indexed keys."""
+    first = {}
+    second = {}
+
+    _, first_key, _ = build_volume_info(
+        "NAS-SERIAL", "NAS", first, 0, parent_device_id="nas-device"
+    )
+    info, second_key, _ = build_volume_info(
+        "NAS-SERIAL", "NAS", second, 1, parent_device_id="nas-device"
+    )
+
+    assert first_key == "volume-1"
+    assert second_key == "volume-2"
+    assert info["identifiers"] == {(DOMAIN, "NAS-SERIAL:volume:volume-2")}
+
+    coordinator.data = {"system_info": {"volumes": [first, second]}}
+    assert get_volume(coordinator, "volume-1") is first
+    assert get_volume(coordinator, "volume-2") is second
+
+
+def test_disk_and_volume_keys_fall_back_without_index():
+    """Callers without an index keep the plain fallback key."""
+    assert disk_key({}) == "disk"
+    assert volume_key({}) == "volume"
+    assert disk_key({"id": "disk-1"}) == "disk-1"
+    assert volume_key({"name": "Volume_1"}) == "Volume_1"
