@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 from xml.etree.ElementTree import ParseError
 
@@ -383,6 +384,18 @@ class _DisconnectResponse:
         return False
 
 
+class _BlockingSafetyResponse(_FakeResponse):
+    """Safety response whose body is released by an event."""
+
+    def __init__(self, release: asyncio.Event) -> None:
+        super().__init__(200, "<root><res>0</res></root>")
+        self._release = release
+
+    async def text(self) -> str:
+        await self._release.wait()
+        return self._text
+
+
 async def test_power_action_checks_safety_then_shuts_down():
     """Shutdown uses the authenticated session after the safety check."""
     client = MyCloudClient("admin", "secret", "nas.local")
@@ -508,3 +521,46 @@ async def test_power_action_rejects_unknown_action():
 
     with pytest.raises(ValueError):
         await client.async_power_action("halt")
+
+
+async def test_power_action_blocks_reconnect_while_in_flight():
+    """A reconnect cannot replace the session during a power action."""
+    client = MyCloudClient("admin", "secret", "nas.local")
+    release = asyncio.Event()
+    session = _RecordingSession(
+        [_BlockingSafetyResponse(release), _FakeResponse(200, "")]
+    )
+    client.session = session
+    client._async_open = AsyncMock()
+
+    power_task = asyncio.create_task(client.async_power_action("shutdown"))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    reconnect_task = asyncio.create_task(client.async_reconnect())
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    client._async_open.assert_not_awaited()
+
+    release.set()
+    await power_task
+    await reconnect_task
+
+    client._async_open.assert_awaited_once()
+    assert [call[1] for call in session.calls] == [
+        "cmd=cgi_Detect_Dangerous",
+        "cmd=cgi_shutdown",
+    ]
+
+
+async def test_power_action_rejects_safety_response_with_doctype():
+    """A safety response with a DOCTYPE is rejected, not parsed."""
+    client = MyCloudClient("admin", "secret", "nas.local")
+    safety = "<!DOCTYPE root><root><res>0</res></root>"
+    session = _RecordingSession([_FakeResponse(200, safety)])
+    client.session = session
+
+    with pytest.raises(ParseError):
+        await client.async_power_action("shutdown")
+
+    assert len(session.calls) == 1
