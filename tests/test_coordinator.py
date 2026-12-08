@@ -210,9 +210,7 @@ async def test_optional_parsing_failures_are_isolated(
 
 
 @pytest.mark.parametrize("method", ["accounts", "system_version"])
-async def test_optional_invalid_login_requests_reauth(
-    coordinator, client, method
-):
+async def test_optional_invalid_login_requests_reauth(coordinator, client, method):
     """An expired session on an optional endpoint triggers re-auth."""
     getattr(client, method).side_effect = InvalidLoginError("session expired")
 
@@ -455,9 +453,7 @@ async def test_fetch_timeout_is_reported_as_connection_error(
     coordinator, client, monkeypatch
 ):
     """A poll that exceeds the overall timeout reports cannot_connect."""
-    monkeypatch.setattr(
-        "custom_components.mycloud.coordinator.FETCH_TIMEOUT", 0.01
-    )
+    monkeypatch.setattr("custom_components.mycloud.coordinator.FETCH_TIMEOUT", 0.01)
 
     async def slow_system_info():
         await asyncio.sleep(0.05)
@@ -558,9 +554,7 @@ async def test_network_change_schedules_reload(coordinator, entry, nas_data):
     )
 
 
-async def test_topology_change_reverted_before_confirmation(
-    coordinator, nas_data
-):
+async def test_topology_change_reverted_before_confirmation(coordinator, nas_data):
     """A topology change that reverts before confirmation never reloads."""
     await coordinator._async_update_data()
 
