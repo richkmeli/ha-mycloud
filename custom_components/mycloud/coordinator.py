@@ -311,12 +311,16 @@ class MyCloudCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         topology = (
             tuple(
-                sorted(str(disk_key(disk)) for disk in disks if isinstance(disk, dict))
+                sorted(
+                    str(disk_key(disk, idx))
+                    for idx, disk in enumerate(disks)
+                    if isinstance(disk, dict)
+                )
             ),
             tuple(
                 sorted(
-                    str(volume_key(volume))
-                    for volume in volumes
+                    str(volume_key(volume, idx))
+                    for idx, volume in enumerate(volumes)
                     if isinstance(volume, dict)
                 )
             ),

@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from xml.etree.ElementTree import ParseError, fromstring
+from xml.etree.ElementTree import ParseError
 
 import aiohttp
 
@@ -26,6 +26,7 @@ from .wdnas import (
     PasswordExpiredError,
     RequestFailedError,
     WDNASClient,
+    _parse_xml,
     parse_uptime_text,
 )
 
@@ -136,13 +137,16 @@ class MyCloudClient(WDNASClient):
         except KeyError as err:
             raise ValueError(f"Unsupported power action: {action}") from err
 
-        session = self._require_session()
-        # Send the same Origin/Referer/X-Requested-With headers as the login;
-        # otherwise nasAdmin rejects the request with ``request origin != token
-        # origin`` (HTTP 403).
-        headers = self._headers(form=True, origin=True)
+        # Hold both locks for the whole sequence: a reconnect (which takes
+        # _session_lock in async_reconnect) cannot replace the session while
+        # a power action is in flight, and two power actions stay serialized.
+        async with self._session_lock, self._power_lock:
+            session = self._require_session()
+            # Send the same Origin/Referer/X-Requested-With headers as the login;
+            # otherwise nasAdmin rejects the request with ``request origin != token
+            # origin`` (HTTP 403).
+            headers = self._headers(form=True, origin=True)
 
-        async with self._power_lock:
             safety_url = f"{self.scheme}{self.host}{_POWER_SAFETY_PATH}"
             async with session.post(
                 safety_url, data=_POWER_SAFETY_COMMAND, headers=headers
@@ -151,7 +155,7 @@ class MyCloudClient(WDNASClient):
                     raise RequestFailedError(response.status)
                 # The payload comes from the NAS configured by the user and
                 # only its numeric res field is read. See SECURITY.md.
-                root = fromstring(await response.text())  # noqa: S314
+                root = _parse_xml(await response.text())
 
             result = root.findtext(".//res")
             try:
