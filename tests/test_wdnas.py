@@ -22,6 +22,8 @@ from custom_components.mycloud.wdnas import (
     RequestFailedError,
     WDNASClient,
     _json_keys,
+    _parse_xml,
+    _session_cookie,
     parse_uptime_text,
 )
 
@@ -438,16 +440,16 @@ async def test_login_accepts_each_opaque_os5_cookie(client, cookie_name):
     assert client.session.cookie_jar.cookies == {cookie_name: "opaque-token"}
 
 
-async def test_login_accepts_an_unknown_auth_cookie(client):
-    """An unknown non-empty cookie is accepted for future firmware names."""
+async def test_login_rejects_an_unknown_auth_cookie(client):
+    """Only the known session cookie names authenticate the login."""
     client.session = _FakeSession(
         _FakeResponse(set_cookies=["new_cookie=new-token; Path=/nas/v1/auth"])
     )
 
-    await client.login()
+    with pytest.raises(InvalidLoginError):
+        await client.login()
 
-    assert client.phpsessid == "new-token"
-    assert client.session.cookie_jar.cookies == {"new_cookie": "new-token"}
+    assert client.phpsessid is None
 
 
 async def test_login_prefers_phpsessid_and_keeps_all_cookies(client):
@@ -1484,3 +1486,77 @@ async def test_transport_errors_propagate_to_the_caller(client):
 
     with pytest.raises(aiohttp.ClientError):
         await client.system_info()
+
+
+def test_session_cookie_prefers_the_known_names_in_order():
+    """Known session cookies win over each other in preference order."""
+    cookies = http.cookies.SimpleCookie()
+    cookies.load("ge41881ed8d9r=refresh-token; fe97238703cba=access-token")
+    assert _session_cookie(cookies) == ("fe97238703cba", "access-token")
+
+    cookies = http.cookies.SimpleCookie()
+    cookies.load("fe97238703cba=access-token; PHPSESSID=php-session")
+    assert _session_cookie(cookies) == ("PHPSESSID", "php-session")
+
+
+def test_session_cookie_accepts_each_known_name():
+    """Each known OS5 session cookie name authenticates on its own."""
+    for name in ("PHPSESSID", "fe97238703cba", "ge41881ed8d9r"):
+        cookies = http.cookies.SimpleCookie()
+        cookies.load(f"{name}=token-value")
+        assert _session_cookie(cookies) == (name, "token-value")
+
+
+def test_session_cookie_rejects_an_unknown_cookie():
+    """A cookie with an unknown name never authenticates the session."""
+    cookies = http.cookies.SimpleCookie()
+    cookies.load("new_cookie=new-token")
+    assert _session_cookie(cookies) is None
+
+
+def test_session_cookie_rejects_empty_cookies():
+    """Empty known cookies and an empty jar authenticate nothing."""
+    cookies = http.cookies.SimpleCookie()
+    cookies.load("PHPSESSID=; fe97238703cba=")
+    assert _session_cookie(cookies) is None
+    assert _session_cookie(http.cookies.SimpleCookie()) is None
+
+
+def test_parse_xml_parses_a_plain_document():
+    """A normal NAS payload parses without the hardening checks tripping."""
+    root = _parse_xml("<root><cpu>12%</cpu></root>")
+    assert root.tag == "root"
+    assert root.findtext("cpu") == "12%"
+
+
+def test_parse_xml_accepts_a_document_at_the_size_limit():
+    """A document exactly at the size limit still parses."""
+    padding = "x" * (1_048_576 - len("<root></root>"))
+    root = _parse_xml(f"<root>{padding}</root>")
+    assert root.tag == "root"
+
+
+def test_parse_xml_rejects_a_doctype_with_entities():
+    """A DOCTYPE carrying an ENTITY declaration is rejected."""
+    xml = (
+        '<?xml version="1.0"?>'
+        '<!DOCTYPE root [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+        "<root>&xxe;</root>"
+    )
+    with pytest.raises(ParseError):
+        _parse_xml(xml)
+
+
+def test_parse_xml_rejects_a_plain_doctype():
+    """A DOCTYPE without entities is rejected as well, in any casing."""
+    with pytest.raises(ParseError):
+        _parse_xml("<!DOCTYPE root><root/>")
+    with pytest.raises(ParseError):
+        _parse_xml("<!DoCtYpE root><root/>")
+
+
+def test_parse_xml_rejects_an_oversized_document():
+    """A document larger than the size limit is rejected."""
+    padding = "x" * 1_048_577
+    with pytest.raises(ParseError):
+        _parse_xml(f"<root>{padding}</root>")

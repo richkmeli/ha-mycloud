@@ -52,7 +52,7 @@ _UPTIME_ELEMENT_RE = re.compile(r"<uptime>(.*?)</uptime>", re.IGNORECASE | re.DO
 # Older OS5 firmware authenticates with the PHP session id. Newer firmware
 # sets two opaque cookies instead; both names are used by the nasAdmin
 # ``validateToken`` and ``logoutHandler`` functions. The order is only a
-# preference, login accepts any non-empty cookie the NAS sets.
+# preference, login accepts only the known session cookie names.
 _PREFERRED_SESSION_COOKIES = (
     "PHPSESSID",
     "fe97238703cba",
@@ -223,19 +223,15 @@ def _response_cookies(
 def _session_cookie(
     cookies: http.cookies.SimpleCookie,
 ) -> tuple[str, str] | None:
-    """Return the first non-empty authentication cookie, if any.
+    """Return the first known non-empty session cookie, if any.
 
-    OS5 firmware may use ``PHPSESSID`` or two opaque cookie names. Known names
-    are preferred for a stable choice, then any other cookie is accepted so a
-    future firmware rename does not break login again.
+    Only the names in ``_PREFERRED_SESSION_COOKIES`` are accepted, in
+    preference order. An unknown cookie name never authenticates the session,
+    even when it is non-empty.
     """
     for name in _PREFERRED_SESSION_COOKIES:
         morsel = cookies.get(name)
         if morsel is not None and morsel.value:
-            return name, morsel.value
-    for name in sorted(cookies):
-        morsel = cookies[name]
-        if morsel.value:
             return name, morsel.value
     return None
 
@@ -316,12 +312,23 @@ def _optional_int(value: str | None) -> int | None:
         return None
 
 
+# NAS XML payloads are small. Anything larger cannot be a legitimate response.
+_MAX_XML_SIZE = 1_048_576
+
+
 def _parse_xml(text: str) -> Element:
     """Parse XML returned by the configured NAS.
 
     The data comes from the local NAS and is never rendered or executed.
     Only numeric fields and fixed node names are read.  See SECURITY.md.
+    Documents with a DOCTYPE or ENTITY declaration and documents larger
+    than ``_MAX_XML_SIZE`` are rejected before parsing.
     """
+    if len(text) > _MAX_XML_SIZE:
+        raise ParseError("XML response too large")
+    lowered = text.casefold()
+    if "<!doctype" in lowered or "<!entity" in lowered:
+        raise ParseError("XML document with DOCTYPE or ENTITY is not allowed")
     return fromstring(text)  # noqa: S314
 
 
