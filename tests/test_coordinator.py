@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 from xml.etree.ElementTree import ParseError
 
 import aiohttp
+import asyncio
 import pytest
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -88,6 +89,32 @@ async def test_update_fetches_all_endpoints(coordinator, client, nas_data):
     client.cloud_access.assert_awaited_once()
     client.usb_info.assert_awaited_once()
     client.async_uptime.assert_awaited_once()
+
+
+async def test_endpoints_are_fetched_concurrently(coordinator, client, nas_data):
+    """Parallel fetching starts every endpoint before any of them finishes."""
+    events: list[str] = []
+
+    async def slow_system_info():
+        events.append("start_info")
+        await asyncio.sleep(0.01)
+        events.append("end_info")
+        return nas_data["system_info"]
+
+    async def slow_system_status():
+        events.append("start_status")
+        await asyncio.sleep(0.01)
+        events.append("end_status")
+        return nas_data["system_status"]
+
+    client.system_info.side_effect = slow_system_info
+    client.system_status.side_effect = slow_system_status
+
+    data = await coordinator._async_update_data()
+
+    assert events == ["start_info", "start_status", "end_info", "end_status"]
+    assert data["system_info"] == nas_data["system_info"]
+    assert data["system_status"] == nas_data["system_status"]
 
 
 async def test_optional_alerts_failure_keeps_core_data(coordinator, client, nas_data):
@@ -180,6 +207,19 @@ async def test_optional_parsing_failures_are_isolated(
     assert data["accounts"] is None
     assert data["system_info"] == nas_data["system_info"]
     assert data["uptime"] == nas_data["uptime"]
+
+
+@pytest.mark.parametrize("method", ["accounts", "system_version"])
+async def test_optional_invalid_login_requests_reauth(
+    coordinator, client, method
+):
+    """An expired session on an optional endpoint triggers re-auth."""
+    getattr(client, method).side_effect = InvalidLoginError("session expired")
+
+    with pytest.raises(ConfigEntryAuthFailed) as err:
+        await coordinator._async_update_data()
+
+    assert err.value.translation_key == "invalid_auth"
 
 
 async def test_update_reauthenticates_on_403(coordinator, client, nas_data):
@@ -411,6 +451,26 @@ async def test_update_timeout(coordinator, client):
         await coordinator._async_update_data()
 
 
+async def test_fetch_timeout_is_reported_as_connection_error(
+    coordinator, client, monkeypatch
+):
+    """A poll that exceeds the overall timeout reports cannot_connect."""
+    monkeypatch.setattr(
+        "custom_components.mycloud.coordinator.FETCH_TIMEOUT", 0.01
+    )
+
+    async def slow_system_info():
+        await asyncio.sleep(0.05)
+        return {}
+
+    client.system_info.side_effect = slow_system_info
+
+    with pytest.raises(UpdateFailed) as err:
+        await coordinator._async_update_data()
+
+    assert err.value.translation_key == "cannot_connect"
+
+
 async def test_update_client_error(coordinator, client):
     """An aiohttp error is reported as UpdateFailed."""
     client.system_info.side_effect = aiohttp.ClientError("offline")
@@ -445,8 +505,19 @@ async def test_topology_change_schedules_reload(coordinator, entry, nas_data):
         }
     )
 
+    # The first poll with the new topology only stages it: a transient
+    # change must not reload the entry.
     await coordinator._async_update_data()
+    coordinator.hass.config_entries.async_schedule_reload.assert_not_called()
 
+    # The second consecutive poll confirms the change and reloads once.
+    await coordinator._async_update_data()
+    coordinator.hass.config_entries.async_schedule_reload.assert_called_once_with(
+        entry.entry_id
+    )
+
+    # A further poll with the confirmed topology does not reload again.
+    await coordinator._async_update_data()
     coordinator.hass.config_entries.async_schedule_reload.assert_called_once_with(
         entry.entry_id
     )
@@ -459,7 +530,10 @@ async def test_topology_is_not_checked_while_stopping(coordinator, nas_data):
     nas_data["system_info"]["volumes"].clear()
 
     await coordinator._async_update_data()
+    coordinator.hass.config_entries.async_schedule_reload.assert_not_called()
 
+    # Even the confirming second poll does not reload while stopping.
+    await coordinator._async_update_data()
     coordinator.hass.config_entries.async_schedule_reload.assert_not_called()
 
 
@@ -473,11 +547,47 @@ async def test_network_change_schedules_reload(coordinator, entry, nas_data):
         "lan_enabled": True,
     }
 
+    # The first poll with the new topology only stages it.
     await coordinator._async_update_data()
+    coordinator.hass.config_entries.async_schedule_reload.assert_not_called()
 
+    # The second consecutive poll confirms the change and reloads once.
+    await coordinator._async_update_data()
     coordinator.hass.config_entries.async_schedule_reload.assert_called_once_with(
         entry.entry_id
     )
+
+
+async def test_topology_change_reverted_before_confirmation(
+    coordinator, nas_data
+):
+    """A topology change that reverts before confirmation never reloads."""
+    await coordinator._async_update_data()
+
+    disk = {
+        "id": "disk-2",
+        "name": "Disk 2",
+        "sn": "WD-DISK-SN-2",
+        "model": "WD Red",
+        "rev": "1.0",
+        "size": 4_000_000_000_000,
+        "temp": 34,
+        "healthy": 1,
+        "sleep": 0,
+        "failed": 0,
+        "over_temp": 0,
+        "connected": 1,
+        "removable": 0,
+    }
+    nas_data["system_info"]["disks"].append(disk)
+
+    await coordinator._async_update_data()
+    coordinator.hass.config_entries.async_schedule_reload.assert_not_called()
+
+    nas_data["system_info"]["disks"].remove(disk)
+
+    await coordinator._async_update_data()
+    coordinator.hass.config_entries.async_schedule_reload.assert_not_called()
 
 
 async def test_network_failure_does_not_trigger_a_topology_reload(

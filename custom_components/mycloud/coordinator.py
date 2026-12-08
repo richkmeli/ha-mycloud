@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 from typing import Any
@@ -21,6 +22,7 @@ from .const import (
     CONF_UPDATE_INTERVAL,
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
+    FETCH_TIMEOUT,
 )
 from .entity import disk_key, volume_key
 from .wdnas import (
@@ -58,6 +60,9 @@ class MyCloudCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.device_id: str | None = None
         self._entry = entry
         self._topology: (
+            tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]] | None
+        ) = None
+        self._pending_topology: (
             tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]] | None
         ) = None
 
@@ -140,6 +145,10 @@ class MyCloudCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_reconnect()
         try:
             return await self._async_fetch()
+        except InvalidLoginError as err:
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from err
         except RequestFailedError as err:
             if status_code(err) in (401, 403):
                 raise ConfigEntryAuthFailed(
@@ -189,31 +198,56 @@ class MyCloudCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Optional endpoints are isolated: a failure in one of them must not make
         the whole integration unavailable. This also keeps newer firmware or a
-        partially disabled NAS service from breaking the core sensors.
+        partially disabled NAS service from breaking the core sensors. The
+        endpoints are fetched concurrently under one overall timeout, so a
+        slow endpoint does not delay the whole poll.
         """
+        async with asyncio.timeout(FETCH_TIMEOUT):
+            results = await asyncio.gather(
+                self.client.system_info(),
+                self.client.system_status(),
+                self.client.device_info(),
+                self._async_optional(self.client.system_version),
+                self._async_optional(self.client.alerts),
+                self._async_optional(self.client.share_names),
+                self._async_optional(self.client.network_info),
+                self._async_optional(self.client.accounts),
+                self._async_optional(self.client.cloud_access),
+                self._async_optional(self.client.usb_info),
+                self._async_optional(self.client.async_uptime),
+                return_exceptions=True,
+            )
+
+        for result in results[:3]:
+            if isinstance(result, BaseException):
+                raise result
+
         data: dict[str, Any] = {
-            "system_info": await self.client.system_info(),
-            "system_status": await self.client.system_status(),
-            "device_info": await self.client.device_info(),
-            "system_version": await self._async_optional(self.client.system_version),
-            "alerts": await self._async_alerts(),
-            "share_names": await self._async_optional(self.client.share_names),
-            "network": await self._async_optional(self.client.network_info),
-            "accounts": await self._async_optional(self.client.accounts),
-            "cloud_access": await self._async_optional(self.client.cloud_access),
-            "usb_info": await self._async_optional(self.client.usb_info),
-            "uptime": await self._async_optional(self.client.async_uptime),
+            "system_info": results[0],
+            "system_status": results[1],
+            "device_info": results[2],
+            "system_version": self._optional_result(results[3]),
+            "alerts": self._alerts_result(results[4]),
+            "share_names": self._optional_result(results[5]),
+            "network": self._optional_result(results[6]),
+            "accounts": self._optional_result(results[7]),
+            "cloud_access": self._optional_result(results[8]),
+            "usb_info": self._optional_result(results[9]),
+            "uptime": self._optional_result(results[10]),
         }
 
         self._async_check_topology(data)
         return data
 
     async def _async_optional(self, fetch):
-        """Call an optional endpoint, returning None instead of failing."""
+        """Call an optional endpoint, returning None instead of failing.
+
+        An InvalidLoginError is not hidden here: it propagates so the
+        coordinator can trigger re-authentication for an expired session.
+        """
         try:
             return await fetch()
         except (
-            InvalidLoginError,
             RequestFailedError,
             aiohttp.ClientError,
             TimeoutError,
@@ -228,6 +262,37 @@ class MyCloudCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ) as err:
             _LOGGER.debug("Optional NAS endpoint failed: %s", err)
             return None
+
+    @staticmethod
+    def _optional_result(result: Any) -> Any:
+        """Return an optional endpoint result, or None when it failed.
+
+        An InvalidLoginError propagates so the coordinator can trigger
+        re-authentication instead of hiding an expired session.
+        """
+        if isinstance(result, InvalidLoginError):
+            raise result
+        if isinstance(result, BaseException):
+            return None
+        return result
+
+    @staticmethod
+    def _alerts_result(result: Any) -> list[dict[str, Any]] | None:
+        """Return the alert list, or None when the NAS cannot provide it.
+
+        Only a (count, list) tuple yields the alert list; anything else,
+        including a failed endpoint, yields None. An InvalidLoginError
+        propagates so the coordinator can trigger re-authentication.
+        """
+        if isinstance(result, InvalidLoginError):
+            raise result
+        if (
+            isinstance(result, tuple)
+            and len(result) == 2
+            and isinstance(result[1], list)
+        ):
+            return result[1]
+        return None
 
     def _async_check_topology(self, data: dict[str, Any]) -> None:
         """Reload the entry when disks, volumes or network interfaces change."""
@@ -262,23 +327,20 @@ class MyCloudCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._topology = topology
             return
         if topology == self._topology:
+            self._pending_topology = None
+            return
+        if self._pending_topology != topology:
+            # First poll with a new topology: wait for a second consecutive
+            # confirmation before reloading, so a transient flap does not
+            # restart the entry.
+            self._pending_topology = topology
             return
 
         self._topology = topology
+        self._pending_topology = None
         if getattr(self.hass, "is_stopping", False):
             return
         self.hass.config_entries.async_schedule_reload(self._entry.entry_id)
-
-    async def _async_alerts(self) -> list[dict[str, Any]] | None:
-        """Return the alert list, or None when the NAS cannot provide it."""
-        result = await self._async_optional(self.client.alerts)
-        if (
-            isinstance(result, tuple)
-            and len(result) == 2
-            and isinstance(result[1], list)
-        ):
-            return result[1]
-        return None
 
     async def async_close(self) -> None:
         """Close the NAS session."""
