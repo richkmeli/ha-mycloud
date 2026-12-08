@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.8] - 2026-12-08
+
+### Added
+
+- The repository is now licensed under the GNU General Public License v3 (GPLv3), aligning the fork with upstream `J-shw/ha-mycloud`.
+- The manifest declares `min_ha_version` `2026.8.0`, so Home Assistant refuses to load the integration on older versions instead of failing at runtime.
+
+### Changed
+
+- The coordinator now fetches the 11 NAS endpoints concurrently with a single `asyncio.gather` under an overall 90-second timeout, instead of awaiting them one by one, so a slow endpoint no longer delays the whole poll.
+- Topology changes now require two consecutive polls with the same new topology before the entry is reloaded, so transient disk, volume or network flaps do not trigger a reload.
+
+### Fixed
+
+- Login now accepts only the known OS5 session cookies (`PHPSESSID`, `fe97238703cba`, `ge41881ed8d9r`); an unknown cookie no longer authenticates a session.
+- The XML parser rejects documents with a `DOCTYPE` or `ENTITY` declaration and documents larger than 1 MiB.
+- Disks and volumes without an identifier now get unique fallback keys per index, instead of colliding with each other.
+- Power actions run under the session lock and a dedicated power lock, and the safety-check response is parsed with the hardened XML parser.
+- An `InvalidLoginError` from an optional endpoint is no longer swallowed: it propagates so the coordinator triggers re-authentication, and the retry after reconnect maps it to `ConfigEntryAuthFailed` as well.
+
 ## [3.1.7] - 2026-11-16
 
 ### Fixed
@@ -216,7 +236,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Reconfigure and re-authentication now unload the existing entry and release its NAS admin session before validating the new credentials. OS5 allows a single admin session, so the validation previously failed with `invalid_auth` even when the host and credentials were correct.
+- Reconfigure and re-authentication now unload the existing entry and release their NAS admin session before validating the new credentials. OS5 allows a single admin session, so the validation previously failed with `invalid_auth` even when the host and credentials were correct.
 - Closing the client now logs out with `DELETE /nas/v1/auth` before closing the local HTTP session. The logout is best effort, so an unreachable NAS cannot block a reload or unload, but it prevents an orphaned admin session from blocking the next login.
 
 ## [3.0.0] - 2026-11-14
@@ -281,9 +301,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The config entry unique ID is now the NAS serial number instead of the host. Existing entries are migrated automatically during setup, with guards for missing or duplicate serial numbers.
 - Reconfigure validates the NAS serial number and aborts with `wrong_device` when the address points to a different device.
-- `BinarySensorDeviceClass.PROBLEM` is used for disk failure and over-temperature, and `CONNECTIVITY` for disk presence.
-- `PARALLEL_UPDATES = 0` is declared on both entity platforms because the shared coordinator serializes polling.
-- Entity icons are defined in `icons.json` instead of Python attributes.
+- The `reconfigure` flow stores the serial number and updates the title and unique ID consistently.
+- Diagnostics tolerate an entry that is not loaded and report the entry title and unique ID.
 
 ### Fixed
 
