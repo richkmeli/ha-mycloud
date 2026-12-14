@@ -66,16 +66,22 @@ def build_device_info(coordinator) -> tuple[DeviceInfo, str, str, str | None]:
     scheme = HTTPS_SCHEME if use_https else SCHEME
     configuration_url = f"{scheme}{host}" if host else None
 
-    info = DeviceInfo(
-        identifiers={(DOMAIN, serial_number)},
-        name=device_name,
-        manufacturer="Western Digital",
-        model=device.get("description"),
-        sw_version=firmware,
-        configuration_url=configuration_url,
-    )
+    # DeviceInfo is a TypedDict on Home Assistant 2026.8 and a dataclass
+    # since 2026.11; keyword construction works on both, while dict-style
+    # assignment is deprecated since 2026.12. Optional fields are omitted
+    # when absent instead of set to None, which would clear the stored
+    # value on the device.
+    fields: dict[str, Any] = {
+        "identifiers": {(DOMAIN, serial_number)},
+        "name": device_name,
+        "manufacturer": "Western Digital",
+        "model": device.get("description"),
+        "sw_version": firmware,
+        "configuration_url": configuration_url,
+    }
     if reported_serial:
-        info["serial_number"] = reported_serial
+        fields["serial_number"] = reported_serial
+    info = DeviceInfo(**fields)
     return info, serial_number, device_name, firmware
 
 
@@ -108,18 +114,19 @@ def build_disk_info(
     else:
         name = f"{device_name} Disk {label}"
 
-    info = DeviceInfo(
-        identifiers={(DOMAIN, f"{serial_number}:disk:{key}")},
-        name=name,
-        manufacturer="Western Digital",
-        model=disk.get("model"),
-        sw_version=firmware,
-        hw_version=disk.get("rev"),
-    )
+    fields: dict[str, Any] = {
+        "identifiers": {(DOMAIN, f"{serial_number}:disk:{key}")},
+        "name": name,
+        "manufacturer": "Western Digital",
+        "model": disk.get("model"),
+        "sw_version": firmware,
+        "hw_version": disk.get("rev"),
+    }
     if parent_device_id is not None:
-        info["via_device_id"] = parent_device_id
+        fields["via_device_id"] = parent_device_id
     if disk_serial := str(disk.get("sn") or "").strip():
-        info["serial_number"] = disk_serial
+        fields["serial_number"] = disk_serial
+    info = DeviceInfo(**fields)
     return info, key, name
 
 
@@ -146,14 +153,15 @@ def build_volume_info(
     label = volume.get("label") or volume.get("name") or f"Volume {index + 1}"
     name = f"{device_name} {label}"
 
-    info = DeviceInfo(
-        identifiers={(DOMAIN, f"{serial_number}:volume:{key}")},
-        name=name,
-        manufacturer="Western Digital",
-        model="Storage Volume",
-    )
+    fields: dict[str, Any] = {
+        "identifiers": {(DOMAIN, f"{serial_number}:volume:{key}")},
+        "name": name,
+        "manufacturer": "Western Digital",
+        "model": "Storage Volume",
+    }
     if parent_device_id is not None:
-        info["via_device_id"] = parent_device_id
+        fields["via_device_id"] = parent_device_id
+    info = DeviceInfo(**fields)
     return info, key, name
 
 

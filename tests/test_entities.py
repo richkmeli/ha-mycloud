@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -37,6 +38,16 @@ from custom_components.mycloud.entity import (
 )
 
 PACKAGE = Path(__file__).parents[1] / "custom_components" / "mycloud"
+
+
+def _device_fields(device_info):
+    """Return the set DeviceInfo fields on old and new Home Assistant.
+
+    DeviceInfo is a dict before 2026.11 and a dataclass with ``as_dict()``
+    since then; dict-style access is deprecated since 2026.12.
+    """
+    as_dict = getattr(device_info, "as_dict", None)
+    return as_dict() if callable(as_dict) else dict(device_info)
 
 
 def _entities(async_add_entities):
@@ -149,27 +160,39 @@ async def test_sensor_setup_creates_system_disk_and_volume_entities(
     )
     assert by_class["MyCloudVolumeSizeSensor"].translation_key == "volume_size"
     assert (
-        by_class["MyCloudDiskTemperatureSensor"].device_info["name"]
+        _device_fields(by_class["MyCloudDiskTemperatureSensor"].device_info)["name"]
         == "My Cloud Disk 1"
     )
     assert (
-        by_class["MyCloudCPUSensor"].device_info["configuration_url"]
+        _device_fields(by_class["MyCloudCPUSensor"].device_info)["configuration_url"]
         == "http://nas.local"
     )
-    assert by_class["MyCloudCPUSensor"].device_info["serial_number"] == "NAS-SERIAL"
     assert (
-        by_class["MyCloudDiskTemperatureSensor"].device_info["serial_number"]
+        _device_fields(by_class["MyCloudCPUSensor"].device_info)["serial_number"]
+        == "NAS-SERIAL"
+    )
+    assert (
+        _device_fields(by_class["MyCloudDiskTemperatureSensor"].device_info)[
+            "serial_number"
+        ]
         == "WD-DISK-SN"
     )
     assert (
-        by_class["MyCloudDiskTemperatureSensor"].device_info["via_device_id"]
+        _device_fields(by_class["MyCloudDiskTemperatureSensor"].device_info)[
+            "via_device_id"
+        ]
         == "nas-device"
     )
     assert (
-        by_class["MyCloudVolumeSizeSensor"].device_info["via_device_id"] == "nas-device"
+        _device_fields(by_class["MyCloudVolumeSizeSensor"].device_info)["via_device_id"]
+        == "nas-device"
     )
-    assert "via_device" not in by_class["MyCloudDiskTemperatureSensor"].device_info
-    assert "via_device" not in by_class["MyCloudVolumeSizeSensor"].device_info
+    assert "via_device" not in _device_fields(
+        by_class["MyCloudDiskTemperatureSensor"].device_info
+    )
+    assert "via_device" not in _device_fields(
+        by_class["MyCloudVolumeSizeSensor"].device_info
+    )
 
     unique_ids = {entity.unique_id for entity in entities}
     assert "NAS-SERIAL_cpu_usage" in unique_ids
@@ -189,7 +212,7 @@ async def test_sensor_setup_creates_system_disk_and_volume_entities(
     identifiers = {
         identifier
         for entity in entities
-        for identifier in entity.device_info["identifiers"]
+        for identifier in _device_fields(entity.device_info)["identifiers"]
     }
     assert (DOMAIN, "NAS-SERIAL:disk:disk-1") in identifiers
     assert (DOMAIN, "NAS-SERIAL:volume:volume-1") in identifiers
@@ -367,9 +390,9 @@ async def test_entities_without_serial_use_entry_id(coordinator, config_entry):
 
     assert all(entity.unique_id.startswith("entry-1_") for entity in entities)
     assert all(
-        "serial_number" not in entity.device_info
+        "serial_number" not in _device_fields(entity.device_info)
         for entity in entities
-        if entity.device_info["identifiers"] == {(DOMAIN, "entry-1")}
+        if _device_fields(entity.device_info)["identifiers"] == {(DOMAIN, "entry-1")}
     )
 
 
@@ -380,7 +403,7 @@ def test_device_info_includes_serial_number_when_reported(coordinator):
     info, serial, _, _ = build_device_info(coordinator)
 
     assert serial == "NAS-SERIAL"
-    assert info["serial_number"] == "NAS-SERIAL"
+    assert _device_fields(info)["serial_number"] == "NAS-SERIAL"
 
 
 def test_device_info_configuration_url_uses_the_entry_scheme(coordinator):
@@ -389,7 +412,7 @@ def test_device_info_configuration_url_uses_the_entry_scheme(coordinator):
 
     info, _, _, _ = build_device_info(coordinator)
 
-    assert info["configuration_url"] == "https://nas.local:8543"
+    assert _device_fields(info)["configuration_url"] == "https://nas.local:8543"
 
 
 async def test_all_entity_keys_have_translations_and_icons(coordinator, config_entry):
@@ -473,9 +496,9 @@ def test_disk_device_name_falls_back_when_label_is_blank():
     )
     assert key == "disk-3"
     assert name == "NAS Disk 3"
-    assert info["identifiers"] == {(DOMAIN, "NAS-SERIAL:disk:disk-3")}
-    assert info["via_device_id"] == "nas-device"
-    assert "via_device" not in info
+    assert _device_fields(info)["identifiers"] == {(DOMAIN, "NAS-SERIAL:disk:disk-3")}
+    assert _device_fields(info)["via_device_id"] == "nas-device"
+    assert "via_device" not in _device_fields(info)
 
 
 def test_volume_device_name_and_fallback():
@@ -489,8 +512,8 @@ def test_volume_device_name_and_fallback():
     )
     assert key == "v1"
     assert name == "NAS Data"
-    assert info["via_device_id"] == "nas-device"
-    assert "via_device" not in info
+    assert _device_fields(info)["via_device_id"] == "nas-device"
+    assert "via_device" not in _device_fields(info)
 
     _, key, name = build_volume_info(
         "NAS-SERIAL",
@@ -782,7 +805,7 @@ def test_anonymous_disks_get_unique_indexed_keys(coordinator):
 
     assert first_key == "disk-1"
     assert second_key == "disk-2"
-    assert info["identifiers"] == {(DOMAIN, "NAS-SERIAL:disk:disk-2")}
+    assert _device_fields(info)["identifiers"] == {(DOMAIN, "NAS-SERIAL:disk:disk-2")}
 
     coordinator.data = {"system_info": {"disks": [first, second]}}
     assert get_disk(coordinator, "disk-1") is first
@@ -803,7 +826,9 @@ def test_anonymous_volumes_get_unique_indexed_keys(coordinator):
 
     assert first_key == "volume-1"
     assert second_key == "volume-2"
-    assert info["identifiers"] == {(DOMAIN, "NAS-SERIAL:volume:volume-2")}
+    assert _device_fields(info)["identifiers"] == {
+        (DOMAIN, "NAS-SERIAL:volume:volume-2")
+    }
 
     coordinator.data = {"system_info": {"volumes": [first, second]}}
     assert get_volume(coordinator, "volume-1") is first
@@ -816,3 +841,67 @@ def test_disk_and_volume_keys_fall_back_without_index():
     assert volume_key({}) == "volume"
     assert disk_key({"id": "disk-1"}) == "disk-1"
     assert volume_key({"name": "Volume_1"}) == "Volume_1"
+
+
+def test_device_info_fields_for_nas_disk_and_volume(coordinator):
+    """NAS, disk and volume infos carry exactly the expected fields."""
+    coordinator.config_entry.data = {"Host": "nas.local"}
+
+    info, _, _, _ = build_device_info(coordinator)
+    assert _device_fields(info) == {
+        "identifiers": {(DOMAIN, "NAS-SERIAL")},
+        "name": "My Cloud",
+        "manufacturer": "Western Digital",
+        "model": "EX2 Ultra",
+        "sw_version": "5.31.108",
+        "configuration_url": "http://nas.local",
+        "serial_number": "NAS-SERIAL",
+    }
+
+    disk_info, _, _ = build_disk_info(
+        "NAS-SERIAL",
+        "My Cloud",
+        "5.31.108",
+        {"id": "disk-1", "name": "Disk 1", "model": "WD Red", "rev": "1.0"},
+        0,
+        parent_device_id=None,
+    )
+    assert _device_fields(disk_info) == {
+        "identifiers": {(DOMAIN, "NAS-SERIAL:disk:disk-1")},
+        "name": "My Cloud Disk 1",
+        "manufacturer": "Western Digital",
+        "model": "WD Red",
+        "sw_version": "5.31.108",
+        "hw_version": "1.0",
+    }
+
+    volume_info, _, _ = build_volume_info(
+        "NAS-SERIAL",
+        "My Cloud",
+        {"id": "volume-1", "label": "Data"},
+        0,
+        parent_device_id=None,
+    )
+    assert _device_fields(volume_info) == {
+        "identifiers": {(DOMAIN, "NAS-SERIAL:volume:volume-1")},
+        "name": "My Cloud Data",
+        "manufacturer": "Western Digital",
+        "model": "Storage Volume",
+    }
+
+
+def test_no_dict_style_device_info_access():
+    """DeviceInfo is a dataclass since HA 2026.11; dict access is deprecated.
+
+    Regression test for the five startup warnings on HA 2026.12
+    (entity.py serial_number/via_device_id assignment and unpacking the
+    info into async_get_or_create), which stop working in HA 2027.12.
+    """
+    forbidden = re.compile(
+        r'\binfo\["(?:serial_number|via_device_id)"\]'
+        r"|\*\*device_info\b"
+        r"|\.device_info\["
+        r"|\bdevice_info\.(?:get|keys|items|update)\("
+    )
+    for path in PACKAGE.rglob("*.py"):
+        assert not forbidden.search(path.read_text()), path

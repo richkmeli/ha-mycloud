@@ -14,6 +14,7 @@ from homeassistant.exceptions import (
 
 from custom_components.mycloud import (
     _not_ready,
+    _register_device,
     async_migrate_unique_id,
     async_remove_config_entry_device,
     async_setup_entry,
@@ -97,7 +98,7 @@ async def test_setup_stores_only_coordinator(hass, config_entry):
     coordinator.async_close = AsyncMock()
     coordinator.data = {"device_info": {"serial_number": "NAS-SERIAL"}}
     registry = MagicMock()
-    registry.async_get_or_create.return_value.id = "nas-device"
+    registry.async_get_or_create_from_info.return_value.id = "nas-device"
 
     with (
         patch(
@@ -116,17 +117,39 @@ async def test_setup_stores_only_coordinator(hass, config_entry):
     client_cls.assert_called_once_with("admin", "secret", "nas.local", use_https=False)
     hass.config_entries.async_forward_entry_setups.assert_awaited_once()
 
-    registry.async_get_or_create.assert_called_once_with(
-        config_entry_id=config_entry.entry_id,
-        identifiers={(DOMAIN, "NAS-SERIAL")},
-        name="WD My Cloud",
-        manufacturer="Western Digital",
-        model=None,
-        sw_version=None,
-        serial_number="NAS-SERIAL",
-        configuration_url=None,
-    )
+    registry.async_get_or_create_from_info.assert_called_once()
+    create_kwargs = registry.async_get_or_create_from_info.call_args.kwargs
+    assert create_kwargs["config_entry_id"] == config_entry.entry_id
+    device_info = create_kwargs["device_info"]
+    as_dict = getattr(device_info, "as_dict", None)
+    fields = as_dict() if callable(as_dict) else dict(device_info)
+    assert fields == {
+        "identifiers": {(DOMAIN, "NAS-SERIAL")},
+        "name": "WD My Cloud",
+        "manufacturer": "Western Digital",
+        "model": None,
+        "sw_version": None,
+        "serial_number": "NAS-SERIAL",
+        "configuration_url": None,
+    }
+    registry.async_get_or_create.assert_not_called()
     assert coordinator.device_id == "nas-device"
+
+
+def test_register_device_falls_back_on_legacy_registry():
+    """HA 2026.8 has no async_get_or_create_from_info; kwargs are used."""
+    registry = MagicMock()
+    registry.async_get_or_create_from_info = None
+    registry.async_get_or_create.return_value.id = "nas-device"
+
+    device = _register_device(
+        registry, "entry-1", {"identifiers": {(DOMAIN, "NAS-SERIAL")}}
+    )
+
+    assert device.id == "nas-device"
+    registry.async_get_or_create.assert_called_once_with(
+        config_entry_id="entry-1", identifiers={(DOMAIN, "NAS-SERIAL")}
+    )
 
 
 async def test_setup_passes_https_to_the_client(hass, config_entry):
@@ -138,7 +161,7 @@ async def test_setup_passes_https_to_the_client(hass, config_entry):
     coordinator.async_close = AsyncMock()
     coordinator.data = {"device_info": {"serial_number": "NAS-SERIAL"}}
     registry = MagicMock()
-    registry.async_get_or_create.return_value.id = "nas-device"
+    registry.async_get_or_create_from_info.return_value.id = "nas-device"
 
     with (
         patch(
@@ -175,7 +198,7 @@ async def test_setup_accepts_a_legacy_os5_version_key(hass, config_entry):
     coordinator.async_close = AsyncMock()
     coordinator.data = {"device_info": {"serial_number": "NAS-SERIAL"}}
     registry = MagicMock()
-    registry.async_get_or_create.return_value.id = "nas-device"
+    registry.async_get_or_create_from_info.return_value.id = "nas-device"
 
     with (
         patch("custom_components.mycloud.MyCloudClient", return_value=client),
@@ -303,7 +326,7 @@ async def test_setup_platform_failure_closes_coordinator(hass, config_entry):
     coordinator.data = {"device_info": {"serial_number": "NAS-SERIAL"}}
     hass.config_entries.async_forward_entry_setups.side_effect = RuntimeError("boom")
     registry = MagicMock()
-    registry.async_get_or_create.return_value.id = "nas-device"
+    registry.async_get_or_create_from_info.return_value.id = "nas-device"
 
     with (
         patch("custom_components.mycloud.MyCloudClient", return_value=client),

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
+from typing import Any, cast
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
@@ -57,6 +59,27 @@ def _not_ready(translation_key: str, retry_after: float) -> ConfigEntryNotReady:
         return ConfigEntryNotReady(
             translation_domain=DOMAIN, translation_key=translation_key
         )
+
+
+def _register_device(
+    registry: dr.DeviceRegistry, entry_id: str, device_info: dr.DeviceInfo
+) -> dr.DeviceEntry:
+    """Register the NAS device, on old and new Home Assistant alike.
+
+    ``async_get_or_create_from_info`` arrived with the DeviceInfo dataclass
+    in Home Assistant 2026.11, and unpacking a DeviceInfo is deprecated
+    since 2026.12. The minimum supported release (2026.8.0) only has
+    ``async_get_or_create`` and a dict-shaped DeviceInfo, so the legacy
+    branch unpacks a plain copy and is unreachable on newer releases.
+    """
+    create_from_info = getattr(registry, "async_get_or_create_from_info", None)
+    if create_from_info is not None:
+        device: dr.DeviceEntry = create_from_info(
+            config_entry_id=entry_id, device_info=device_info
+        )
+        return device
+    fields = dict(cast("Mapping[str, Any]", device_info))
+    return registry.async_get_or_create(config_entry_id=entry_id, **fields)
 
 
 PLATFORMS: list[Platform] = [
@@ -164,11 +187,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: MyCloudConfigEntry) -> b
     # Create the NAS device before the platforms so disks and volumes can use
     # its registry ID as via_device_id.
     device_info, _, _, _ = build_device_info(coordinator)
-    coordinator.device_id = (
-        dr.async_get(hass)
-        .async_get_or_create(config_entry_id=entry.entry_id, **device_info)
-        .id
-    )
+    coordinator.device_id = _register_device(
+        dr.async_get(hass), entry.entry_id, device_info
+    ).id
     entry.runtime_data = coordinator
 
     try:
