@@ -18,6 +18,12 @@ from custom_components.mycloud.wdnas import RequestFailedError
 PACKAGE = Path(__file__).parents[1] / "custom_components" / "mycloud"
 
 
+def _device_fields(device_info):
+    """Return the set DeviceInfo fields on old and new Home Assistant."""
+    as_dict = getattr(device_info, "as_dict", None)
+    return as_dict() if callable(as_dict) else dict(device_info)
+
+
 def _entities(async_add_entities):
     return list(async_add_entities.call_args.args[0])
 
@@ -52,8 +58,10 @@ async def test_button_setup_creates_restart_and_shutdown(coordinator, config_ent
     assert entities["shutdown"].device_class is None
     assert entities["restart"].entity_registry_enabled_default is True
     assert entities["shutdown"].entity_registry_enabled_default is False
-    assert entities["restart"].device_info["identifiers"] == {(DOMAIN, "NAS-SERIAL")}
-    assert entities["restart"].device_info["name"] == "My Cloud"
+    assert _device_fields(entities["restart"].device_info)["identifiers"] == {
+        (DOMAIN, "NAS-SERIAL")
+    }
+    assert _device_fields(entities["restart"].device_info)["name"] == "My Cloud"
     assert entities["restart"].has_entity_name is True
 
 

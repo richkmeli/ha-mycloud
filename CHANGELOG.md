@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.10] - 2026-12-14
+
+### Fixed
+
+- Removed the Home Assistant DeviceInfo deprecation warnings at startup: device infos for the NAS, disks and volumes are now built only through `DeviceInfo` keyword arguments instead of dict-style assignment of `serial_number`/`via_device_id`, and the NAS device is registered with `async_get_or_create_from_info` instead of unpacking the device info. Dict-style access is deprecated since Home Assistant 2026.12 and stops working in 2027.12; the minimum supported Home Assistant version remains 2026.8.0, with a legacy fallback for its registry API. Device identifiers, unique IDs and via-device relationships are unchanged.
+
 ## [3.1.9] - 2026-12-08
 
 ### Fixed
