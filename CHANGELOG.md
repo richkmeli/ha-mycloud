@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.11] - 2026-12-28
+
+### Fixed
+
+- CPU usage now reports actual usage instead of idle time: the OS5 `cmd=resource` `<cpu>` field is the idle percentage (verified on EX2 Ultra firmware 5.33.103, where it reported 95 while `top` showed 95.4% idle and load average 0.08), so usage is calculated as `100 - idle`, clamped to 0-100. A NAS at rest now reads about 5% instead of 95%. Other models and firmware were not re-verified on hardware; if a device reports the opposite semantics, please open an issue with its model, firmware and a simultaneous `top` sample.
+- Memory usage no longer counts reclaimable buffers and page cache as used on firmware that does not report `MemAvailable` (verified on EX2 Ultra 5.33.103): the fallback now subtracts buffers and cache as well as free memory, so the same NAS reads about 51% instead of 97%. Memory attributes are unchanged.
+- Replaced the deprecated `PERCENTAGE` constant with `UnitOfRatio.PERCENTAGE` for the CPU and memory sensors. The unit remains `%` and entity IDs and unique IDs are unchanged.
+
 ## [3.1.10] - 2026-12-14
 
 ### Fixed
