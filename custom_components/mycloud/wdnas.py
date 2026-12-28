@@ -659,9 +659,7 @@ class WDNASClient:
         else:
             memory["swap_used"] = None
         cpu_idle = _optional_int(cpu.strip("%")) if cpu is not None else None
-        cpu_usage = (
-            100 - min(max(cpu_idle, 0), 100) if cpu_idle is not None else 0
-        )
+        cpu_usage = 100 - min(max(cpu_idle, 0), 100) if cpu_idle is not None else 0
         return {
             "memory": memory,
             "cpu": cpu_usage,
