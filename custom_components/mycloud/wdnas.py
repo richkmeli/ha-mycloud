@@ -619,6 +619,12 @@ class WDNASClient:
         same ``Origin``/``Referer``/``X-Requested-With`` headers as the login;
         otherwise nasAdmin rejects the request with ``request origin != token
         origin`` (HTTP 403).
+
+        The ``<cpu>`` field is the idle percentage, not usage: on an
+        EX2 Ultra running firmware 5.33.103 it reported 95 while ``top``
+        showed 95.4% idle, load average 0.08 and every process at 0.0% CPU
+        (verified 2026-12-28). Usage is therefore ``100 - idle``, clamped
+        to 0..100; a missing or invalid field keeps the previous 0 fallback.
         """
         root = _parse_xml(
             await self._post_text(
@@ -652,9 +658,13 @@ class WDNASClient:
             memory["swap_used"] = max(memory["swap_total"] - memory["swap_free"], 0)
         else:
             memory["swap_used"] = None
+        cpu_idle = _optional_int(cpu.strip("%")) if cpu is not None else None
+        cpu_usage = (
+            100 - min(max(cpu_idle, 0), 100) if cpu_idle is not None else 0
+        )
         return {
             "memory": memory,
-            "cpu": _as_int(cpu.strip("%")) if cpu is not None else 0,
+            "cpu": cpu_usage,
         }
 
     async def network_info(self) -> dict[str, Any]:

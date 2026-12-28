@@ -1187,13 +1187,13 @@ async def test_share_names_tolerates_a_missing_item_list(client):
 
 
 async def test_system_status_parses_cpu_and_memory(client):
-    """System status strips the CPU percent sign and keeps raw memory fields."""
+    """The cpu field is idle percent, so 12% idle is 88% usage."""
     client.session = _FakeSession(_FakeResponse(text=SYSTEM_STATUS_XML))
 
     data = await client.system_status()
 
     assert data == {
-        "cpu": 12,
+        "cpu": 88,
         "memory": {
             "total": 1000,
             "unused": 400,
@@ -1215,7 +1215,7 @@ async def test_system_status_reads_mem_available_cache_and_swap(client):
 
     data = await client.system_status()
 
-    assert data["cpu"] == 7
+    assert data["cpu"] == 93
     assert data["memory"] == {
         "total": 1036672,
         "unused": 167584,
@@ -1227,6 +1227,35 @@ async def test_system_status_reads_mem_available_cache_and_swap(client):
         "swap_free": 1517440,
         "swap_used": 12352,
     }
+
+
+@pytest.mark.parametrize(
+    ("cpu_field", "expected_usage"),
+    [
+        ("95%", 5),
+        ("0%", 100),
+        ("100%", 0),
+        ("150%", 0),
+        ("-5%", 100),
+        ("unknown", 0),
+    ],
+)
+async def test_system_status_converts_cpu_idle_to_usage(
+    client, cpu_field, expected_usage
+):
+    """CPU usage is 100 minus the reported idle percentage, clamped."""
+    client.session = _FakeSession(
+        _FakeResponse(
+            text=(
+                f"<root><cpu>{cpu_field}</cpu><mem_total>1000</mem_total>"
+                "<mem_free>400</mem_free></root>"
+            )
+        )
+    )
+
+    data = await client.system_status()
+
+    assert data["cpu"] == expected_usage
 
 
 async def test_system_status_tolerates_invalid_optional_memory_fields(client):

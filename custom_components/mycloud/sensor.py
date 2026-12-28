@@ -9,9 +9,9 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
-    PERCENTAGE,
     EntityCategory,
     UnitOfInformation,
+    UnitOfRatio,
     UnitOfTemperature,
     UnitOfTime,
 )
@@ -160,7 +160,7 @@ class MyCloudCPUSensor(MyCloudSensorBase):
             device_info,
             f"{serial_number}_cpu_usage",
             "cpu_usage",
-            unit=PERCENTAGE,
+            unit=UnitOfRatio.PERCENTAGE,
         )
 
     @property
@@ -182,7 +182,7 @@ class MyCloudMemorySensor(MyCloudSensorBase):
             device_info,
             f"{serial_number}_memory_usage",
             "memory_usage",
-            unit=PERCENTAGE,
+            unit=UnitOfRatio.PERCENTAGE,
         )
 
     @property
@@ -191,8 +191,10 @@ class MyCloudMemorySensor(MyCloudSensorBase):
 
         ``MemAvailable`` is the kernel estimate of the memory available for
         new applications, so it excludes the reclaimable page cache and
-        buffers. Older firmware only reports ``MemFree``; the previous
-        calculation is kept as a fallback.
+        buffers. Firmware that does not report it (verified on EX2 Ultra
+        5.33.103) still reports buffers and cache separately, so those
+        reclaimable fields are subtracted from the ``MemFree`` fallback
+        instead of being counted as used.
         """
         status = coordinator_data(self.coordinator).get("system_status") or {}
         memory = status.get("memory") or {}
@@ -201,12 +203,21 @@ class MyCloudMemorySensor(MyCloudSensorBase):
             return None
         available = as_int(memory.get("available"))
         if available is not None and available > 0:
-            used = max(total - available, 0)
+            used = min(max(total - available, 0), total)
             return round((used / total) * 100, 2)
         unused = as_int(memory.get("unused"))
         if unused is None:
             return None
-        return round(((total - unused) / total) * 100, 2)
+        reclaimable = sum(
+            value
+            for value in (
+                as_int(memory.get("buffers")),
+                as_int(memory.get("cached")),
+            )
+            if value is not None and value > 0
+        )
+        used = min(max(total - unused - reclaimable, 0), total)
+        return round((used / total) * 100, 2)
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:

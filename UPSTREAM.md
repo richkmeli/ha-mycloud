@@ -48,14 +48,14 @@ The open issues and pull requests were reviewed before porting changes.
 
 ### Not ported
 
-- [#75](https://github.com/J-shw/ha-mycloud/issues/75) — repository license. Not added: the upstream project has no license, so this fork cannot grant one for its own code. The vendored client keeps its upstream MIT license. See the License section in the README.
+- [#75](https://github.com/J-shw/ha-mycloud/issues/75) — repository license. Upstream later added the GPLv3 `LICENSE` (commit `516139c`, 2026-11-15, the only upstream commit after the fork base `0314bdc` as of the 2026-12-28 check); this fork carries the identical GPLv3 license. The vendored client keeps its upstream MIT license. See the License section in the README.
 - The rest of [#76](https://github.com/J-shw/ha-mycloud/pull/76): V4 support and the optional release-admin-session option. Those need more hardware validation.
 
 ## Repository maintenance
 
 The HACS validation workflow ignores the `license`, `topics` and `issues` checks:
 
-- The upstream project does not include a license, so this fork cannot grant a license for its own code. The vendored OS5 client remains MIT-licensed.
+- The repository is GPLv3-licensed like upstream; the vendored OS5 client remains MIT-licensed. The HACS `license` check stays ignored for historical reasons.
 - Topics and issues are GitHub repository settings, not files. To improve discoverability, enable **Issues** and add the topics `home-assistant`, `hacs`, `nas`, `wd-my-cloud` and `integration` in the repository settings.
 
 Manifest, `hacs.json`, brand and integration checks remain enforced.

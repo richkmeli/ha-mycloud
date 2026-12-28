@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, UnitOfRatio
 
 from custom_components.mycloud import binary_sensor, sensor
 from custom_components.mycloud.const import DOMAIN
@@ -789,6 +789,41 @@ async def test_memory_sensor_clamps_and_omits_partial_swap_fields(
     }
 
     assert memory.native_value == 60.0
+
+
+async def test_memory_sensor_excludes_buffers_and_cache_without_available(
+    coordinator, config_entry
+):
+    """Firmware without MemAvailable still excludes reclaimable memory."""
+    config_entry.runtime_data = coordinator
+    async_add_entities = MagicMock()
+
+    await sensor.async_setup_entry(MagicMock(), config_entry, async_add_entities)
+    entities = {
+        type(entity).__name__: entity for entity in _entities(async_add_entities)
+    }
+    memory = entities["MyCloudMemorySensor"]
+    cpu = entities["MyCloudCPUSensor"]
+
+    coordinator.data["system_status"]["memory"] = {
+        "total": 1_036_672,
+        "unused": 31_360,
+        "cached": 235_200,
+        "buffers": 237_856,
+        "simple": "1GB",
+    }
+
+    assert memory.native_value == 51.34
+    assert memory.extra_state_attributes == {
+        "total": 1_036_672,
+        "unused": 31_360,
+        "cached": 235_200,
+        "buffers": 237_856,
+        "simple": "1GB",
+    }
+    assert cpu.native_unit_of_measurement == UnitOfRatio.PERCENTAGE
+    assert memory.native_unit_of_measurement == UnitOfRatio.PERCENTAGE
+    assert cpu.native_unit_of_measurement == "%"
 
 
 def test_anonymous_disks_get_unique_indexed_keys(coordinator):
